@@ -17,6 +17,7 @@ var chest_modal: Control
 var game_over_modal: Control
 
 var _screenshot_dir: String = ""
+var _web_audio_unlocked: bool = not OS.has_feature("web")
 
 
 func _ready() -> void:
@@ -72,6 +73,21 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion or event is InputEventMouseButton:
 		if arena.state == CombatArenaScript.RunState.PLAYING:
 			arena.player.set_cursor_target(arena.get_global_mouse_position())
+
+	if not _web_audio_unlocked:
+		var unlocked_gesture: bool = false
+		if event is InputEventMouseButton and (event as InputEventMouseButton).pressed:
+			unlocked_gesture = true
+		elif event is InputEventKey and (event as InputEventKey).pressed:
+			unlocked_gesture = true
+		elif event is InputEventScreenTouch and (event as InputEventScreenTouch).pressed:
+			unlocked_gesture = true
+		if unlocked_gesture:
+			_web_audio_unlocked = true
+			if OS.has_feature("web"):
+				JavaScriptBridge.eval("if(window.GodotAudio&&GodotAudio.ctx&&GodotAudio.ctx.state!=='running'){GodotAudio.ctx.resume();}")
+			sound_bank.reset_music_phrase()
+			_sync_hud()
 
 	if event is InputEventKey:
 		var key_ev := event as InputEventKey
@@ -141,7 +157,7 @@ func _sync_hud() -> void:
 	if hud == null or arena == null:
 		return
 	var is_paused: bool = arena.state == CombatArenaScript.RunState.PAUSED
-	hud.update_hud(arena, sound_bank.muted, is_paused)
+	hud.update_hud(arena, sound_bank.muted, is_paused, not _web_audio_unlocked)
 
 
 func _toggle_mute() -> void:

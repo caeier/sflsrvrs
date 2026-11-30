@@ -513,7 +513,7 @@ func _setup_buses() -> void:
 			AudioServer.add_bus_effect(master_idx, limiter)
 
 	var sfx_idx: int = AudioServer.get_bus_index("SFX")
-	if sfx_idx == -1:
+	if sfx_idx == -1 and not OS.has_feature("web"):
 		sfx_idx = AudioServer.get_bus_count()
 		AudioServer.add_bus(sfx_idx)
 		AudioServer.set_bus_name(sfx_idx, "SFX")
@@ -544,7 +544,7 @@ func _setup_buses() -> void:
 			AudioServer.add_bus_effect(sfx_idx, comp)
 
 	var music_idx: int = AudioServer.get_bus_index("Music")
-	if music_idx == -1:
+	if music_idx == -1 and not OS.has_feature("web"):
 		music_idx = AudioServer.get_bus_count()
 		AudioServer.add_bus(music_idx)
 		AudioServer.set_bus_name(music_idx, "Music")

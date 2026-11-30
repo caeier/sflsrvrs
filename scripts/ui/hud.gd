@@ -14,6 +14,7 @@ var _boss_name_label: Label
 var _boss_hp_bar: ProgressBar
 var _pause_center: CenterContainer
 var _mute_badge: Label
+var _web_audio_badge: Label
 
 var _weapon_icons: Array[Control] = []
 var _weapon_pills: Array[ColorRect] = []
@@ -28,6 +29,7 @@ var _last_level: int = -1
 var _last_sec: int = -1
 var _last_paused: bool = false
 var _last_muted: bool = false
+var _last_web_audio_hint: bool = false
 var _last_boss_uid: int = -1
 var _last_boss_hp: float = -1.0
 var _last_inv_sig: String = ""
@@ -81,6 +83,19 @@ func _build_ui() -> void:
 	_mute_badge.add_theme_color_override("font_color", Color(0.90, 0.44, 0.50, 0.92))
 	_mute_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_mute_badge)
+
+	# Subtle Web autoplay unlock prompt (disappears after first click/key)
+	_web_audio_badge = Label.new()
+	_web_audio_badge.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	_web_audio_badge.offset_top = -34.0
+	_web_audio_badge.offset_bottom = -10.0
+	_web_audio_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_web_audio_badge.text = "Click or press any key to unlock Web Audio"
+	_web_audio_badge.visible = false
+	_web_audio_badge.add_theme_font_size_override("font_size", 13)
+	_web_audio_badge.add_theme_color_override("font_color", Color(0.55, 0.90, 1.0, 0.88))
+	_web_audio_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_web_audio_badge)
 
 	# Top-right compact equipped 6 Weapons + 6 Passives icon grid
 	var slots_vbox := VBoxContainer.new()
@@ -224,7 +239,7 @@ func _create_slot_cell(sz: float, icon_list: Array[Control], pill_list: Array[Co
 	return cell
 
 
-func update_hud(arena: Node2D, is_muted: bool, is_paused: bool) -> void:
+func update_hud(arena: Node2D, is_muted: bool, is_paused: bool, show_web_audio_hint: bool = false) -> void:
 	var p: Node2D = arena.player
 	if p == null:
 		return
@@ -232,6 +247,9 @@ func update_hud(arena: Node2D, is_muted: bool, is_paused: bool) -> void:
 	if _last_muted != is_muted:
 		_last_muted = is_muted
 		_mute_badge.visible = is_muted
+	if _last_web_audio_hint != show_web_audio_hint:
+		_last_web_audio_hint = show_web_audio_hint
+		_web_audio_badge.visible = show_web_audio_hint and not is_muted
 
 	if _last_xp_next != p.xp_to_next:
 		_last_xp_next = p.xp_to_next
