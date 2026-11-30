@@ -1,0 +1,18 @@
+# Godot 4 cache & local editor state
+.godot/
+*.translation
+
+# Desktop & older root exports (avoid >100MB exe and duplicate binaries in git)
+*.exe
+*.console.exe
+*.app/
+*.command
+*.zip
+Starfall Survivors.*
+
+# Local build folder (deployed cleanly on gh-pages branch)
+build/
+
+# OS & temporary files
+.DS_Store
+Thumbs.db
