@@ -173,6 +173,11 @@ var _lightnings: Array[LightningBolt] = []
 var _pending_thunders: Array[PendingThunder] = []
 var _explosions: Array[ExplosionFlash] = []
 var _vis_cand_indices: PackedInt32Array = PackedInt32Array()
+var _slash_rib: PackedVector2Array = PackedVector2Array()
+var _slash_cols: PackedColorArray = PackedColorArray()
+var _whip_rib: PackedVector2Array = PackedVector2Array()
+var _whip_cols: PackedColorArray = PackedColorArray()
+var _bolt_pts: PackedVector2Array = PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
 
 var _bible_active: bool = false
 var _bible_timer: float = 0.0
@@ -1210,6 +1215,9 @@ func _segment_intersects_circle(a: Vector2, b: Vector2, center: Vector2, r: floa
 func _draw_ground_fx() -> void:
 	if ground_canvas == null or _player_ref == null:
 		return
+	var cam_pos: Vector2 = _player_ref.position
+	var cull_hx: float = 840.0
+	var cull_hy: float = 540.0
 
 	# 1. Garlic / Soul Eater ground aura
 	var glvl: int = int(_player_ref.weapons.get("garlic", 0))
@@ -1218,43 +1226,53 @@ func _draw_ground_fx() -> void:
 		var grad: float = _garlic_radius(glvl, gevo) * _player_ref.get_area_mult()
 		var gcol := Color(0.95, 0.72, 0.28) if gevo else Color(0.55, 0.85, 0.98)
 		var g_alpha: float = 0.14 + _garlic_pulse_anim * 0.22
-		ground_canvas.draw_circle(_player_ref.position, grad, Color(gcol.r, gcol.g, gcol.b, g_alpha * 0.26))
-		ground_canvas.draw_arc(_player_ref.position, grad, 0.0, TAU, 44, Color(gcol.r, gcol.g, gcol.b, g_alpha + 0.16), 1.8)
+		ground_canvas.draw_circle(cam_pos, grad, Color(gcol.r, gcol.g, gcol.b, g_alpha * 0.26))
+		ground_canvas.draw_arc(cam_pos, grad, 0.0, TAU, 28, Color(gcol.r, gcol.g, gcol.b, g_alpha + 0.16), 1.8)
 		if _garlic_pulse_anim > 0.02:
 			var wave_r: float = grad * (1.0 - _garlic_pulse_anim * 0.22)
-			ground_canvas.draw_arc(_player_ref.position, wave_r, 0.0, TAU, 36, Color(gcol.r, gcol.g, gcol.b, _garlic_pulse_anim * 0.40), 2.2)
+			ground_canvas.draw_arc(cam_pos, wave_r, 0.0, TAU, 22, Color(gcol.r, gcol.g, gcol.b, _garlic_pulse_anim * 0.40), 2.2)
 		for seg in range(6):
 			var a0: float = _garlic_rune_angle + (TAU * float(seg) / 6.0)
-			ground_canvas.draw_arc(_player_ref.position, grad * 0.68, a0, a0 + 0.42, 6, Color(gcol.r, gcol.g, gcol.b, 0.24), 1.4)
+			ground_canvas.draw_arc(cam_pos, grad * 0.68, a0, a0 + 0.42, 4, Color(gcol.r, gcol.g, gcol.b, 0.24), 1.4)
 
 	# 2. Santa Water / La Borra ground puddles
 	for z in _zones:
 		if z.drop_timer > 0.0:
+			continue
+		if absf(z.pos.x - cam_pos.x) > cull_hx + z.radius or absf(z.pos.y - cam_pos.y) > cull_hy + z.radius:
 			continue
 		var alpha: float = clampf(z.life / maxf(0.01, z.max_life), 0.0, 1.0)
 		var fade_in: float = clampf((z.max_life - z.life) * 6.0, 0.25, 1.0)
 		var a_fin: float = minf(alpha, fade_in)
 		var zcol := Color(1.0, 0.78, 0.28) if z.is_evolved else Color(0.28, 0.78, 0.98)
 		ground_canvas.draw_circle(z.pos, z.radius, Color(zcol.r, zcol.g, zcol.b, 0.18 * a_fin))
-		ground_canvas.draw_arc(z.pos, z.radius, 0.0, TAU, 32, Color(zcol.r, zcol.g, zcol.b, 0.54 * a_fin), 2.0)
+		ground_canvas.draw_arc(z.pos, z.radius, 0.0, TAU, 22, Color(zcol.r, zcol.g, zcol.b, 0.54 * a_fin), 2.0)
 		var ripple_r: float = z.radius * (0.35 + fmod((z.max_life - z.life) * 1.4, 0.55))
-		ground_canvas.draw_arc(z.pos, ripple_r, 0.0, TAU, 20, Color(zcol.r, zcol.g, zcol.b, 0.30 * a_fin), 1.4)
+		ground_canvas.draw_arc(z.pos, ripple_r, 0.0, TAU, 14, Color(zcol.r, zcol.g, zcol.b, 0.30 * a_fin), 1.4)
 
 
 func _draw() -> void:
+	var has_cam: bool = _player_ref != null
+	var cam_pos: Vector2 = _player_ref.position if has_cam else Vector2.ZERO
+	var cull_hx: float = 840.0
+	var cull_hy: float = 560.0
+	var xform_dirty: bool = false
+
 	# 1. Falling Santa Water flask droplets
 	for z in _zones:
 		if z.drop_timer > 0.0:
+			if has_cam and (absf(z.pos.x - cam_pos.x) > cull_hx or absf(z.pos.y - cam_pos.y) > cull_hy):
+				continue
 			var t_d: float = clampf(z.drop_timer / maxf(0.01, z.drop_max), 0.0, 1.0)
 			var dcol := Color(1.0, 0.80, 0.30) if z.is_evolved else Color(0.36, 0.86, 1.0)
 			var drop_pos: Vector2 = z.pos + Vector2(0.0, -t_d * 180.0)
-			draw_arc(z.pos, z.spawn_radius * (1.0 - t_d * 0.4), 0.0, TAU, 20, Color(dcol.r, dcol.g, dcol.b, 0.22), 1.2)
+			draw_arc(z.pos, z.spawn_radius * (1.0 - t_d * 0.4), 0.0, TAU, 14, Color(dcol.r, dcol.g, dcol.b, 0.22), 1.2)
 			draw_line(drop_pos, drop_pos + Vector2(0.0, -14.0), Color(dcol.r, dcol.g, dcol.b, 0.45), 2.2)
 			draw_circle(drop_pos, 5.5, dcol)
 			draw_circle(drop_pos, 2.5, Color.WHITE)
 
 	# 2. King Bible / Unholy Vespers orbiting grimoires (translucent covers + damped visual scaling)
-	if _player_ref != null and _bible_vis_alpha > 0.02 and int(_player_ref.weapons.get("king_bible", 0)) > 0:
+	if has_cam and _bible_vis_alpha > 0.02 and int(_player_ref.weapons.get("king_bible", 0)) > 0:
 		var blvl: int = int(_player_ref.weapons.get("king_bible", 0))
 		var bevo: bool = bool(_player_ref.evolved_weapons.get("king_bible", false))
 		var params: Dictionary = _get_bible_params(blvl, bevo, _player_ref.get_area_mult(), _player_ref.get_bonus_amount())
@@ -1265,25 +1283,35 @@ func _draw() -> void:
 		var bcover := Color(0.28, 0.05, 0.14, 0.72 * _bible_vis_alpha) if bevo else Color(0.08, 0.18, 0.34, 0.68 * _bible_vis_alpha)
 		var bedge := Color(1.0, 0.74, 0.24, 0.92 * _bible_vis_alpha) if bevo else Color(0.32, 0.84, 1.0, 0.90 * _bible_vis_alpha)
 		var bpage := Color(0.95, 0.90, 0.78, 0.45 * _bible_vis_alpha)
-		draw_arc(_player_ref.position, orbit_r, 0.0, TAU, 48, Color(bedge.r, bedge.g, bedge.b, 0.08 * _bible_vis_alpha), 1.1)
+		draw_arc(cam_pos, orbit_r, 0.0, TAU, 32, Color(bedge.r, bedge.g, bedge.b, 0.08 * _bible_vis_alpha), 1.1)
 		var sz := Vector2(20.0, 25.0) * (vis_barea * (0.72 + 0.28 * _bible_vis_alpha))
+		var r_rect := Rect2(-sz * 0.5, sz)
 		for i in range(bcount):
 			var theta: float = _bible_angle + (TAU * float(i) / float(bcount))
-			var bpos: Vector2 = _player_ref.position + Vector2.from_angle(theta) * orbit_r
+			var bpos: Vector2 = cam_pos + Vector2.from_angle(theta) * orbit_r
 			draw_set_transform(bpos, theta + PI * 0.5, Vector2.ONE)
-			draw_rect(Rect2(-sz * 0.5, sz), bcover)
-			draw_rect(Rect2(-sz * 0.5, sz), bedge, false, 1.7)
+			xform_dirty = true
+			draw_rect(r_rect, bcover)
+			draw_rect(r_rect, bedge, false, 1.7)
 			draw_line(Vector2(-sz.x * 0.22, -sz.y * 0.40), Vector2(-sz.x * 0.22, sz.y * 0.40), bpage, 1.3)
 			draw_line(Vector2(sz.x * 0.10, -sz.y * 0.20), Vector2(sz.x * 0.10, sz.y * 0.20), bedge, 1.2)
 			draw_line(Vector2(-sz.x * 0.04, -sz.y * 0.05), Vector2(sz.x * 0.24, -sz.y * 0.05), bedge, 1.2)
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		if xform_dirty:
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			xform_dirty = false
 
 	# 3. Feathered translucent Whip / Bloody Tear close crescent lashes
+	var segs: int = 18
+	var rib_size: int = (segs + 1) * 2
+	if _slash_rib.size() != rib_size:
+		_slash_rib.resize(rib_size)
+		_slash_cols.resize(rib_size)
 	for s in _slashes:
+		if has_cam and (absf(s.origin.x - cam_pos.x) > cull_hx + s.reach or absf(s.origin.y - cam_pos.y) > cull_hy + s.reach):
+			continue
 		var t_s: float = clampf(s.life / maxf(0.01, s.max_life), 0.0, 1.0)
 		var ease_t: float = t_s * t_s
 		var prog: float = 1.0 - t_s
-		var segs: int = 24
 		var sweep_r: float = s.reach * (0.86 + 0.14 * prog)
 		var max_thick: float = (23.0 if s.is_evolved else 16.5) * (0.65 + 0.35 * t_s)
 		var start_a: float = s.angle - s.half_arc
@@ -1292,10 +1320,6 @@ func _draw() -> void:
 		var inner_col := Color(outer_col.r, outer_col.g, outer_col.b, 0.0)
 		var rim_col := Color(1.0, 0.80, 0.32, 0.88 * ease_t) if s.is_evolved else Color(0.92, 0.98, 1.0, 0.86 * ease_t)
 		var wake_col := Color(0.98, 0.28, 0.38, 0.24 * t_s) if s.is_evolved else Color(0.50, 0.88, 1.0, 0.20 * t_s)
-		var rib := PackedVector2Array()
-		var cols := PackedColorArray()
-		rib.resize((segs + 1) * 2)
-		cols.resize((segs + 1) * 2)
 		for k in range(segs + 1):
 			var u: float = float(k) / float(segs)
 			var a: float = lerpf(start_a, end_a, u)
@@ -1305,13 +1329,13 @@ func _draw() -> void:
 			var r_out: float = sweep_r + serr * taper
 			var thickness: float = maxf(1.5, max_thick * taper)
 			var r_in: float = maxf(4.0, r_out - thickness)
-			var back_idx: int = (segs + 1) * 2 - 1 - k
-			rib[k] = s.origin + n_dir * r_out
-			cols[k] = outer_col
-			rib[back_idx] = s.origin + n_dir * r_in
-			cols[back_idx] = inner_col
-		draw_polygon(rib, cols)
-		draw_arc(s.origin, sweep_r - max_thick * 0.45, start_a + 0.12, end_a - 0.12, 14, wake_col, 1.2)
+			var back_idx: int = rib_size - 1 - k
+			_slash_rib[k] = s.origin + n_dir * r_out
+			_slash_cols[k] = outer_col
+			_slash_rib[back_idx] = s.origin + n_dir * r_in
+			_slash_cols[back_idx] = inner_col
+		draw_polygon(_slash_rib, _slash_cols)
+		draw_arc(s.origin, sweep_r - max_thick * 0.45, start_a + 0.12, end_a - 0.12, 10, wake_col, 1.2)
 		draw_arc(s.origin, sweep_r, start_a, end_a, segs, rim_col, 2.0 * ease_t + 0.8)
 		for m in range(3):
 			var mu: float = 0.25 + 0.25 * float(m) + float((s.seed_val >> (m * 4)) & 7) * 0.015
@@ -1319,8 +1343,15 @@ func _draw() -> void:
 			var mr: float = sweep_r + (4.0 + float(m) * 3.5) * prog
 			draw_circle(s.origin + Vector2.from_angle(ma) * mr, 1.6 * ease_t + 0.4, rim_col)
 
-	# 4. Projectiles (pre-baked transforms -> zero per-proj array allocation!)
+	# 4. Projectiles (pre-baked transforms + reusable scratch buffers -> zero per-proj array allocation!)
+	var wsegs: int = 10
+	var wrib_size: int = (wsegs + 1) * 2
+	if _whip_rib.size() != wrib_size:
+		_whip_rib.resize(wrib_size)
+		_whip_cols.resize(wrib_size)
 	for p in _projs:
+		if has_cam and (absf(p.pos.x - cam_pos.x) > cull_hx or absf(p.pos.y - cam_pos.y) > cull_hy):
+			continue
 		var fade_alpha: float = clampf(p.lifetime / 0.22, 0.0, 1.0) if p.lifetime < 0.22 else 1.0
 		var pcol := Color(1.0, 0.80, 0.26, fade_alpha) if p.is_evolved else Color(0.45, 0.90, 1.0, fade_alpha)
 		match p.weapon_id:
@@ -1333,42 +1364,38 @@ func _draw() -> void:
 				var w_rim := Color(1.0, 0.80, 0.34, 0.88 * fade_alpha) if p.is_evolved else Color(0.92, 0.98, 1.0, 0.84 * fade_alpha)
 				var w_wake := Color(0.98, 0.28, 0.36, 0.28 * fade_alpha) if p.is_evolved else Color(0.45, 0.88, 1.0, 0.24 * fade_alpha)
 				var wcenter := Vector2(-p.radius * 0.92, 0.0)
-				var wsegs: int = 12
-				var wrib := PackedVector2Array()
-				var wcols := PackedColorArray()
-				wrib.resize((wsegs + 1) * 2)
-				wcols.resize((wsegs + 1) * 2)
 				for k in range(wsegs + 1):
 					var u: float = float(k) / float(wsegs)
 					var a: float = lerpf(-0.72, 0.72, u)
 					var n_dir: Vector2 = Vector2.from_angle(a)
 					var taper: float = pow(maxf(0.0, sin(u * PI)), 0.82)
 					var r_in: float = maxf(2.0, wr - maxf(1.5, w_thick * taper))
-					var bidx: int = (wsegs + 1) * 2 - 1 - k
-					wrib[k] = wcenter + n_dir * wr
-					wcols[k] = w_fill
-					wrib[bidx] = wcenter + n_dir * r_in
-					wcols[bidx] = w_clear
+					var bidx: int = wrib_size - 1 - k
+					_whip_rib[k] = wcenter + n_dir * wr
+					_whip_cols[k] = w_fill
+					_whip_rib[bidx] = wcenter + n_dir * r_in
+					_whip_cols[bidx] = w_clear
 				draw_set_transform(p.pos, p.rotation, Vector2.ONE)
-				draw_polygon(wrib, wcols)
-				draw_arc(wcenter, wr - w_thick * 0.55, -0.58, 0.58, 8, w_wake, 1.2)
+				xform_dirty = true
+				draw_polygon(_whip_rib, _whip_cols)
+				draw_arc(wcenter, wr - w_thick * 0.55, -0.58, 0.58, 6, w_wake, 1.2)
 				draw_arc(wcenter, wr, -0.72, 0.72, wsegs, w_rim, 2.2 * wt_a + 0.9)
-				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 			"magic_wand":
 				var d_mw: Vector2 = p.vel.normalized() if p.vel.length_squared() > 1.0 else Vector2.RIGHT
 				draw_set_transform(p.pos, d_mw.angle(), Vector2(p.radius, p.radius))
 				draw_colored_polygon(_wand_tail_pts, Color(pcol.r, pcol.g, pcol.b, 0.30 * fade_alpha))
 				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+				xform_dirty = false
 				draw_circle(p.pos, p.radius * 0.92, Color(pcol.r, pcol.g, pcol.b, 0.78 * fade_alpha))
 				draw_circle(p.pos, p.radius * 0.44, Color(1.0, 1.0, 1.0, 0.94 * fade_alpha))
 			"knife":
 				var kn_col := Color(1.0, 0.84, 0.34, 0.86 * fade_alpha) if p.is_evolved else Color(0.92, 0.97, 1.0, 0.84 * fade_alpha)
 				draw_set_transform(p.pos, p.vel.angle(), Vector2(p.radius, p.radius))
+				xform_dirty = true
 				draw_line(Vector2(-2.2, 0.0), Vector2(-0.4, 0.0), Color(pcol.r, pcol.g, pcol.b, 0.30 * fade_alpha), 0.30)
 				draw_colored_polygon(_knife_blade_pts, kn_col)
 				draw_colored_polygon(_knife_guard_pts, Color(0.96, 0.72, 0.24, 0.85 * fade_alpha))
 				draw_line(Vector2(-0.45, 0.0), Vector2(1.75, 0.0), Color(1.0, 1.0, 1.0, 0.75 * fade_alpha), 0.16)
-				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 			"fire_wand":
 				var fcol := Color(1.0, 0.30, 0.10, 0.84 * fade_alpha) if p.is_evolved else Color(1.0, 0.46, 0.14, 0.82 * fade_alpha)
 				var fhalo := Color(1.0, 0.16, 0.06, 0.20 * fade_alpha) if p.is_evolved else Color(1.0, 0.32, 0.10, 0.18 * fade_alpha)
@@ -1376,71 +1403,86 @@ func _draw() -> void:
 				draw_set_transform(p.pos, d_fw.angle(), Vector2(p.radius, p.radius))
 				draw_colored_polygon(_comet_tail_pts, Color(1.0, 0.24, 0.08, 0.34 * fade_alpha))
 				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+				xform_dirty = false
 				draw_circle(p.pos, p.radius * 1.24, fhalo)
 				draw_circle(p.pos, p.radius * 0.94, fcol)
 				draw_circle(p.pos + d_fw * (p.radius * 0.22), p.radius * 0.44, Color(1.0, 0.90, 0.56, 0.92 * fade_alpha))
 			"axe":
 				var ax_scl: float = lerpf(p.radius, minf(p.radius, 22.0), 0.35)
 				draw_set_transform(p.pos, p.rotation, Vector2(ax_scl, ax_scl))
+				xform_dirty = true
 				draw_line(Vector2(0.0, -0.82), Vector2(0.0, 0.82), Color(0.24, 0.28, 0.36, 0.68 * fade_alpha), 0.13)
 				if p.is_evolved:
 					draw_colored_polygon(_scythe_blade_pts, Color(0.94, 0.22, 0.32, 0.78 * fade_alpha))
-					draw_arc(Vector2.ZERO, 0.95, -0.9, 1.2, 8, Color(1.0, 0.86, 0.40, 0.94 * fade_alpha), 0.14)
+					draw_arc(Vector2.ZERO, 0.95, -0.9, 1.2, 6, Color(1.0, 0.86, 0.40, 0.94 * fade_alpha), 0.14)
 				else:
 					draw_colored_polygon(_axe_blade_pts, Color(0.38, 0.86, 1.0, 0.78 * fade_alpha))
 					draw_line(Vector2(0.98, -0.45), Vector2(0.98, 0.45), Color(0.94, 0.98, 1.0, 0.92 * fade_alpha), 0.14)
-				draw_arc(Vector2.ZERO, 1.06, -0.5, 0.5, 6, Color(pcol.r, pcol.g, pcol.b, 0.24 * fade_alpha), 0.10)
-				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+				draw_arc(Vector2.ZERO, 1.06, -0.5, 0.5, 5, Color(pcol.r, pcol.g, pcol.b, 0.24 * fade_alpha), 0.10)
 			"cross":
 				var cscl: float = clampf(p.radius, 10.0, 30.0) * (0.78 + 0.22 * fade_alpha)
 				draw_set_transform(p.pos, p.rotation, Vector2(cscl, cscl))
+				xform_dirty = true
 				if p.is_evolved:
 					draw_colored_polygon(_heaven_sword_pts, Color(1.0, 0.84, 0.34, 0.78 * fade_alpha))
 					draw_line(Vector2(0.0, -0.96), Vector2(0.0, 0.84), Color(1.0, 0.98, 0.90, 0.90 * fade_alpha), 0.12)
 					draw_line(Vector2(-0.78, -0.10), Vector2(0.78, -0.10), Color(1.0, 0.95, 0.80, 0.72 * fade_alpha), 0.10)
-					draw_arc(Vector2.ZERO, 0.92, 0.0, TAU, 18, Color(1.0, 0.88, 0.45, 0.24 * fade_alpha), 0.09)
+					draw_arc(Vector2.ZERO, 0.92, 0.0, TAU, 14, Color(1.0, 0.88, 0.45, 0.24 * fade_alpha), 0.09)
 				else:
 					draw_colored_polygon(_cross_star_pts, Color(0.45, 0.90, 1.0, 0.78 * fade_alpha))
 					draw_circle(Vector2.ZERO, 0.28, Color(1.0, 1.0, 1.0, 0.92 * fade_alpha))
-				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 			"runetracer":
+				if xform_dirty:
+					draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 				var rfill := Color(0.95, 0.54, 0.16, 0.40 * fade_alpha) if p.is_evolved else Color(0.28, 0.80, 1.0, 0.38 * fade_alpha)
 				var rrim := Color(1.0, 0.86, 0.36, 0.94 * fade_alpha) if p.is_evolved else Color(0.74, 0.96, 1.0, 0.94 * fade_alpha)
 				var rdir: Vector2 = p.vel.normalized() if p.vel.length_squared() > 1.0 else Vector2.RIGHT
 				draw_line(p.pos - rdir * 26.0, p.pos, Color(rrim.r, rrim.g, rrim.b, 0.26 * fade_alpha), p.radius * 0.42)
 				draw_set_transform(p.pos, p.rotation, Vector2(p.radius, p.radius))
+				xform_dirty = true
 				draw_colored_polygon(_rune_poly_pts, rfill)
 				draw_polyline(_rune_outline_pts, rrim, 0.15)
 				draw_line(Vector2(-0.85, 0.0), Vector2(0.85, 0.0), Color(1.0, 1.0, 1.0, 0.70 * fade_alpha), 0.10)
-				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+	if xform_dirty:
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	# 5. Thunder Loop pre-strike rings
 	for pt in _pending_thunders:
+		if has_cam and (absf(pt.pos.x - cam_pos.x) > cull_hx or absf(pt.pos.y - cam_pos.y) > cull_hy):
+			continue
 		var ring_a: float = clampf(1.0 - pt.delay / 0.22, 0.2, 1.0)
-		draw_arc(pt.pos, pt.radius, 0.0, TAU, 24, Color(1.0, 0.86, 0.36, 0.42 * ring_a), 1.3)
+		draw_arc(pt.pos, pt.radius, 0.0, TAU, 16, Color(1.0, 0.86, 0.36, 0.42 * ring_a), 1.3)
 
 	# 6. Lightning strikes (delicate translucent ground ring + crisp high-contrast forked bolt)
 	for lb in _lightnings:
+		if has_cam and (absf(lb.pos.x - cam_pos.x) > cull_hx or absf(lb.pos.y - cam_pos.y) > cull_hy + 260.0):
+			continue
 		var a_l: float = clampf(lb.life / lb.max_life, 0.0, 1.0)
 		var lcol := Color(1.0, 0.84, 0.34, a_l) if lb.is_evolved else Color(0.55, 0.92, 1.0, a_l)
 		draw_circle(lb.pos, lb.radius, Color(lcol.r, lcol.g, lcol.b, 0.07 * a_l))
-		draw_arc(lb.pos, lb.radius, 0.0, TAU, 24, Color(lcol.r, lcol.g, lcol.b, 0.64 * a_l), 1.5)
+		draw_arc(lb.pos, lb.radius, 0.0, TAU, 16, Color(lcol.r, lcol.g, lcol.b, 0.64 * a_l), 1.5)
 		var top_pt := lb.pos + Vector2(float((lb.jag_seed % 30) - 15), -260.0)
 		var mid1 := lb.pos + Vector2(float(((lb.jag_seed >> 3) % 36) - 18), -150.0)
 		var mid2 := lb.pos + Vector2(float(((lb.jag_seed >> 6) % 36) - 18), -65.0)
 		var branch := mid1 + Vector2(float(((lb.jag_seed >> 9) % 44) - 22), 55.0)
-		var bolt_pts := PackedVector2Array([top_pt, mid1, mid2, lb.pos])
-		draw_polyline(bolt_pts, Color(lcol.r, lcol.g, lcol.b, 0.52 * a_l), 3.4 * a_l + 0.8)
-		draw_polyline(bolt_pts, Color(1.0, 0.98, 0.95, 0.94 * a_l), 1.4 * a_l + 0.4)
+		_bolt_pts[0] = top_pt
+		_bolt_pts[1] = mid1
+		_bolt_pts[2] = mid2
+		_bolt_pts[3] = lb.pos
+		draw_polyline(_bolt_pts, Color(lcol.r, lcol.g, lcol.b, 0.52 * a_l), 3.4 * a_l + 0.8)
+		draw_polyline(_bolt_pts, Color(1.0, 0.98, 0.95, 0.94 * a_l), 1.4 * a_l + 0.4)
 		draw_line(mid1, branch, Color(lcol.r, lcol.g, lcol.b, 0.56 * a_l), 1.5 * a_l)
 
 	# 7. Rune explosions (NO FUTURE translucent shockwave)
 	for ex in _explosions:
+		if has_cam and (absf(ex.pos.x - cam_pos.x) > cull_hx + ex.radius or absf(ex.pos.y - cam_pos.y) > cull_hy + ex.radius):
+			continue
 		var ae: float = clampf(ex.life / ex.max_life, 0.0, 1.0)
 		var rad_e: float = ex.radius * (1.22 - ae * 0.45)
 		draw_circle(ex.pos, rad_e * 0.85, Color(1.0, 0.62, 0.20, 0.10 * ae))
-		draw_arc(ex.pos, rad_e * 0.58, 0.0, TAU, 18, Color(1.0, 0.88, 0.46, 0.34 * ae), 1.2)
-		draw_arc(ex.pos, rad_e, 0.0, TAU, 24, Color(1.0, 0.78, 0.30, 0.78 * ae), 2.2)
+		draw_arc(ex.pos, rad_e * 0.58, 0.0, TAU, 14, Color(1.0, 0.88, 0.46, 0.34 * ae), 1.2)
+		draw_arc(ex.pos, rad_e, 0.0, TAU, 16, Color(1.0, 0.78, 0.30, 0.78 * ae), 2.2)
 
 
 # Exact per-level lookup helpers

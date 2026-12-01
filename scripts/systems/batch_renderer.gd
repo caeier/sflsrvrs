@@ -10,9 +10,17 @@ const OrbScript = preload("res://scripts/entities/enemy_orb.gd")
 
 const GEM_CAPACITY: int = 512
 const SHADOW_CAPACITY: int = 640
-const PARTICLE_CAPACITY: int = 320
+const PARTICLE_CAPACITY: int = 200
 const ORB_CAPACITY: int = 256
 const DEFAULT_ENEMY_CAP: int = 128
+
+const _GEM_COL_BLUE: Color = Color(0.28, 0.72, 0.98)
+const _GEM_COL_GREEN: Color = Color(0.24, 0.90, 0.60)
+const _GEM_COL_RED: Color = Color(0.95, 0.28, 0.36)
+const _ORB_BOSS_COL: Color = Color(1.0, 0.88, 0.24)
+const _ORB_REG_COL: Color = Color(1.0, 0.69, 0.16)
+const _FLASH_ON: Color = Color(1.0, 0.0, 0.0, 1.0)
+const _FLASH_OFF: Color = Color(0.0, 0.0, 0.0, 1.0)
 
 
 class BurstParticle extends RefCounted:
@@ -41,56 +49,50 @@ void vertex() {
 void fragment() {
 	vec2 wp = v_world_pos;
 
-	// Running-bond flagstone masonry (112 x 56 px blocks)
-	float row = floor(wp.y / 56.0);
-	float offset_x = mod(row, 2.0) * 56.0;
+	// Running-bond flagstone masonry (112 x 56 px blocks, branchless fract)
+	float row = floor(wp.y * (1.0 / 56.0));
+	float offset_x = step(0.3, fract((row + 0.1) * 0.5)) * 56.0;
 	vec2 st = wp + vec2(offset_x, 0.0);
-	vec2 tile_id = vec2(floor(st.x / 112.0), row);
-	vec2 local = vec2(mod(st.x, 112.0), mod(st.y, 56.0));
-	if (local.x < 0.0) local.x += 112.0;
-	if (local.y < 0.0) local.y += 56.0;
+	float col_id = floor(st.x * (1.0 / 112.0));
+	vec2 tile_id = vec2(col_id, row);
+	vec2 local = st - vec2(col_id * 112.0, row * 56.0);
 
 	float h = hash21(tile_id);
-	vec3 stone_a = vec3(0.056, 0.072, 0.114);
-	vec3 stone_b = vec3(0.078, 0.098, 0.148);
-	vec3 stone_col = mix(stone_a, stone_b, h);
+	vec3 stone_col = mix(vec3(0.056, 0.072, 0.114), vec3(0.078, 0.098, 0.148), h);
 
-	// Subtle recessed bevel highlight (top/left) & shade (bottom/right)
 	float bevel_top = step(local.y, 4.0) * step(2.0, local.y);
 	float bevel_left = step(local.x, 4.0) * step(2.0, local.x);
 	float shade_bot = step(52.0, local.y) * step(local.y, 54.0);
 	stone_col += vec3(0.016, 0.022, 0.036) * max(bevel_top, bevel_left);
 	stone_col -= vec3(0.012, 0.015, 0.024) * shade_bot;
 
-	// Crisp dark slate mortar seams
-	float mortar = step(local.x, 2.0) + step(local.y, 2.0);
-	mortar = clamp(mortar, 0.0, 1.0);
-	vec3 mortar_col = vec3(0.028, 0.036, 0.058);
-	vec3 col = mix(stone_col, mortar_col, mortar * 0.85);
+	float mortar = clamp(step(local.x, 2.0) + step(local.y, 2.0), 0.0, 1.0);
+	vec3 col = mix(stone_col, vec3(0.028, 0.036, 0.058), mortar * 0.85);
 
-	// Sparse weathered astral sanctuary medallions on 448 x 448 macro hubs
-	vec2 macro_id = floor(wp / 448.0);
+	// Sparse weathered astral sanctuary medallions (trig-free 8-axis spokes)
+	vec2 macro_id = floor(wp * (1.0 / 448.0));
 	float mh = hash21(macro_id + vec2(17.3, 9.1));
 	if (mh > 0.52) {
-		vec2 mc = (macro_id + vec2(0.5)) * 448.0;
-		float md = length(wp - mc);
-		float ring1 = smoothstep(3.0, 0.5, abs(md - 92.0));
-		float ring2 = smoothstep(2.4, 0.4, abs(md - 64.0));
-		float ang = atan(wp.y - mc.y, wp.x - mc.x);
-		float spoke = smoothstep(0.04, 0.0, abs(sin(ang * 4.0))) * step(md, 92.0) * step(34.0, md);
-		float glyph = clamp(ring1 + ring2 * 0.75 + spoke * 0.45, 0.0, 1.0) * (1.0 - mortar * 0.7);
-		col = mix(col, vec3(0.14, 0.28, 0.42), glyph * 0.24);
+		vec2 dv = wp - (macro_id + vec2(0.5)) * 448.0;
+		float md = length(dv);
+		if (md < 96.0) {
+			float ring1 = smoothstep(3.0, 0.5, abs(md - 92.0));
+			float ring2 = smoothstep(2.4, 0.4, abs(md - 64.0));
+			vec2 adv = abs(dv);
+			float sd = min(min(adv.x, adv.y), abs(adv.x - adv.y) * 0.70710678);
+			float spoke = smoothstep(0.011 * md + 0.35, 0.0, sd) * step(34.0, md) * step(md, 92.0);
+			float glyph = clamp(ring1 + ring2 * 0.75 + spoke * 0.45, 0.0, 1.0) * (1.0 - mortar * 0.7);
+			col = mix(col, vec3(0.14, 0.28, 0.42), glyph * 0.24);
+		}
 	} else if (mh < 0.26) {
 		float ph = hash21(tile_id + vec2(3.7, 11.9));
 		if (ph > 0.84) {
-			vec2 pc = vec2(22.0 + hash21(tile_id + vec2(1.1)) * 68.0, 14.0 + hash21(tile_id + vec2(2.2)) * 28.0);
-			float pd = length(local - pc);
-			float pebble = smoothstep(4.5, 2.5, pd);
+			vec2 pc = vec2(22.0 + fract(ph * 17.3) * 68.0, 14.0 + fract(ph * 31.7) * 28.0);
+			float pebble = smoothstep(4.5, 2.5, length(local - pc));
 			col = mix(col, vec3(0.09, 0.15, 0.22), pebble * 0.45);
 		}
 	}
 
-	// Gentle radial vignette framing the action without hiding incoming threats
 	float vd = length((UV - vec2(0.5)) * vec2(1.15, 1.0));
 	float vig = smoothstep(0.32, 0.82, vd);
 	col *= (1.0 - vig * 0.38);
@@ -113,13 +115,31 @@ void vertex() {
 void fragment() {
 	vec4 base = COLOR;
 	if (v_mode > 0.75) {
-		// Specular white highlight dot (gems / orb cores)
 		base = vec4(mix(base.rgb, vec3(1.0, 0.98, 0.90), 0.94), base.a);
 	} else if (v_mode > 0.35) {
-		// High-contrast magenta-crimson threat corona around dark-rimmed enemy orbs
 		base = vec4(1.0, 0.14, 0.44, base.a);
 	}
 	COLOR = vec4(mix(base.rgb, vec3(1.0), v_flash), base.a);
+}
+"""
+
+const GEM_ORB_SHADER_CODE: String = """
+shader_type canvas_item;
+
+varying float v_mode;
+
+void vertex() {
+	v_mode = UV.x;
+}
+
+void fragment() {
+	vec4 base = COLOR;
+	if (v_mode > 0.75) {
+		base = vec4(mix(base.rgb, vec3(1.0, 0.98, 0.90), 0.94), base.a);
+	} else if (v_mode > 0.35) {
+		base = vec4(1.0, 0.14, 0.44, base.a);
+	}
+	COLOR = base;
 }
 """
 
@@ -127,13 +147,20 @@ var _bg_quad: MeshInstance2D
 var _bg_mat: ShaderMaterial
 
 var _shared_mat: ShaderMaterial
+var _gem_orb_mat: ShaderMaterial
 
 var _gems_mm: MultiMeshInstance2D
 var _shadows_mm: MultiMeshInstance2D
 var _orbs_mm: MultiMeshInstance2D
 var _particles_mm: MultiMeshInstance2D
+var _gems_mm_res: MultiMesh
+var _shadows_mm_res: MultiMesh
+var _orbs_mm_res: MultiMesh
+var _particles_mm_res: MultiMesh
 
 var _enemy_mms: Array[MultiMeshInstance2D] = []
+var _enemy_mm_res: Array[MultiMesh] = []
+var _enemy_rot_mode: PackedInt32Array = PackedInt32Array()
 var _enemy_vis_counts: PackedInt32Array = PackedInt32Array()
 
 var _overlay_node: Node2D
@@ -159,25 +186,47 @@ func build_layers(parent_arena: Node2D, before_entities_callback: Callable) -> v
 	_shared_mat = ShaderMaterial.new()
 	_shared_mat.shader = tf_shader
 
+	var go_shader := Shader.new()
+	go_shader.code = GEM_ORB_SHADER_CODE
+	_gem_orb_mat = ShaderMaterial.new()
+	_gem_orb_mat.shader = go_shader
+
 	# 2. Gems layer
-	_gems_mm = _make_mm_node(_build_gem_mesh(), GEM_CAPACITY, true)
+	_gems_mm = _make_mm_node(_build_gem_mesh(), GEM_CAPACITY, _gem_orb_mat, true, false)
+	_gems_mm_res = _gems_mm.multimesh
 	parent_arena.add_child(_gems_mm)
 
 	# 3. Caller hook for chests & ground weapon pools (under entities!)
 	before_entities_callback.call()
 
 	# 4. Enemy drop shadows + Enemy archetype batches
-	_shadows_mm = _make_mm_node(_build_circle_mesh(14, Color(0.0, 0.0, 0.0, 0.34)), SHADOW_CAPACITY, false)
+	_shadows_mm = _make_mm_node(_build_circle_mesh(12, Color(0.0, 0.0, 0.0, 0.34)), SHADOW_CAPACITY, null, false, false)
+	_shadows_mm_res = _shadows_mm.multimesh
 	parent_arena.add_child(_shadows_mm)
 
-	_enemy_vis_counts.resize(GameBalance.EnemyKind.size())
+	var kind_count: int = GameBalance.EnemyKind.size()
+	_enemy_vis_counts.resize(kind_count)
 	_enemy_vis_counts.fill(0)
-	for kind in range(GameBalance.EnemyKind.size()):
+	_enemy_rot_mode.resize(kind_count)
+	_enemy_rot_mode.fill(0)
+	for kind in range(kind_count):
 		var mesh: ArrayMesh = _build_enemy_mesh(kind)
 		var cap: int = 384 if kind in [GameBalance.EnemyKind.BAT, GameBalance.EnemyKind.ZOMBIE, GameBalance.EnemyKind.SKELETON] else DEFAULT_ENEMY_CAP
-		var mmi: MultiMeshInstance2D = _make_mm_node(mesh, cap, true)
+		var mmi: MultiMeshInstance2D = _make_mm_node(mesh, cap, _shared_mat, false, true)
+		if kind == GameBalance.EnemyKind.GHOUL:
+			mmi.self_modulate = Color(1.0, 1.0, 1.0, 0.84)
 		parent_arena.add_child(mmi)
 		_enemy_mms.append(mmi)
+		_enemy_mm_res.append(mmi.multimesh)
+		match kind:
+			GameBalance.EnemyKind.BAT, GameBalance.EnemyKind.ELDER_BAT, GameBalance.EnemyKind.SKELETON, GameBalance.EnemyKind.WEREWOLF, GameBalance.EnemyKind.HELLHOUND, GameBalance.EnemyKind.BLOOD_ACOLYTE:
+				_enemy_rot_mode[kind] = 1
+			GameBalance.EnemyKind.MUDMAN, GameBalance.EnemyKind.IRON_MUMMY:
+				_enemy_rot_mode[kind] = 2
+			GameBalance.EnemyKind.BRIAR_SENTINEL:
+				_enemy_rot_mode[kind] = 3
+			GameBalance.EnemyKind.BOSS_ELITE, GameBalance.EnemyKind.DREAD_SOVEREIGN, GameBalance.EnemyKind.REAPER:
+				_enemy_rot_mode[kind] = 4
 
 	# 5. Telegraph & Boss HP overlay
 	_overlay_node = Node2D.new()
@@ -188,26 +237,28 @@ func build_layers(parent_arena: Node2D, before_entities_callback: Callable) -> v
 
 func build_top_batches(parent_arena: Node2D) -> void:
 	# Particles above weapon clutter; Enemy orbs above particles & floating damage text!
-	_particles_mm = _make_mm_node(_build_circle_mesh(10, Color.WHITE), PARTICLE_CAPACITY, false)
+	_particles_mm = _make_mm_node(_build_circle_mesh(8, Color.WHITE), PARTICLE_CAPACITY, null, true, false)
+	_particles_mm_res = _particles_mm.multimesh
 	parent_arena.add_child(_particles_mm)
 
-	_orbs_mm = _make_mm_node(_build_orb_mesh(), ORB_CAPACITY, true)
+	_orbs_mm = _make_mm_node(_build_orb_mesh(), ORB_CAPACITY, _gem_orb_mat, true, false)
+	_orbs_mm_res = _orbs_mm.multimesh
 	_orbs_mm.z_index = 22
 	parent_arena.add_child(_orbs_mm)
 
 
-func _make_mm_node(mesh: ArrayMesh, cap: int, with_shader: bool) -> MultiMeshInstance2D:
+func _make_mm_node(mesh: ArrayMesh, cap: int, mat: Material, use_cols: bool, use_custom: bool) -> MultiMeshInstance2D:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_2D
-	mm.use_colors = true
-	mm.use_custom_data = true
+	mm.use_colors = use_cols
+	mm.use_custom_data = use_custom
 	mm.mesh = mesh
 	mm.instance_count = cap
 	mm.visible_instance_count = 0
 	var node := MultiMeshInstance2D.new()
 	node.multimesh = mm
-	if with_shader:
-		node.material = _shared_mat
+	if mat != null:
+		node.material = mat
 	return node
 
 
@@ -220,8 +271,7 @@ func update_batches(
 	particles: Array
 ) -> void:
 	_cam_center = cam_pos
-	var pad := Vector2(96.0, 96.0)
-	_half_vp = vp_size * 0.5 + pad
+	_half_vp = vp_size * 0.5 + Vector2(96.0, 96.0)
 	var quad_sz: Vector2 = vp_size + Vector2(260.0, 260.0)
 
 	_bg_quad.position = cam_pos
@@ -234,7 +284,7 @@ func update_batches(
 	var max_y: float = cam_pos.y + _half_vp.y
 
 	# 1. XP Gems
-	var gem_mm: MultiMesh = _gems_mm.multimesh
+	var gem_mm: MultiMesh = _gems_mm_res
 	var g_vis: int = 0
 	for g_var in gems:
 		var g: GemScript = g_var as GemScript
@@ -244,81 +294,75 @@ func update_batches(
 		if g_vis >= gem_mm.instance_count:
 			_grow_multimesh(gem_mm, gem_mm.instance_count * 2)
 		var bob: float = 0.0 if g.magnetized else sin(g._phase) * 1.6
-		var g_col := Color(0.28, 0.72, 0.98)
+		var g_col: Color = _GEM_COL_BLUE
 		var sz: float = 5.2
 		if g.xp_value >= 10 or g.is_consolidated:
-			g_col = Color(0.95, 0.28, 0.36)
+			g_col = _GEM_COL_RED
 			sz = 8.4 if g.is_consolidated else 7.6
 		elif g.xp_value >= 2:
-			g_col = Color(0.24, 0.90, 0.60)
+			g_col = _GEM_COL_GREEN
 			sz = 6.4
-		gem_mm.set_instance_transform_2d(g_vis, Transform2D(0.0, Vector2(sz, sz), 0.0, Vector2(gp.x, gp.y + bob)))
+		gem_mm.set_instance_transform_2d(g_vis, Transform2D(Vector2(sz, 0.0), Vector2(0.0, sz), Vector2(gp.x, gp.y + bob)))
 		gem_mm.set_instance_color(g_vis, g_col)
-		gem_mm.set_instance_custom_data(g_vis, Color.BLACK)
 		g_vis += 1
 	gem_mm.visible_instance_count = g_vis
 
 	# 2. Shadows + Enemies
 	_enemies_ref = enemies
 	_enemy_vis_counts.fill(0)
-	var shadow_mm: MultiMesh = _shadows_mm.multimesh
+	var shadow_mm: MultiMesh = _shadows_mm_res
 	var s_vis: int = 0
 	var need_overlay: bool = false
+	var mm_max_idx: int = _enemy_mm_res.size() - 1
 
 	for e_var in enemies:
 		var e: EnemyScript = e_var as EnemyScript
 		if not e.alive:
 			continue
 		var ep: Vector2 = e.position
-		if ep.x < min_x - e.radius or ep.x > max_x + e.radius or ep.y < min_y - e.radius or ep.y > max_y + e.radius:
+		var er: float = e.radius
+		if ep.x < min_x - er or ep.x > max_x + er or ep.y < min_y - er or ep.y > max_y + er:
 			continue
 
-		if e.is_boss or e.has_active_telegraph():
-			need_overlay = true
+		var kind: int = clampi(e.kind, 0, mm_max_idx)
+		if not need_overlay and (kind == GameBalance.EnemyKind.BLOOD_ACOLYTE or kind >= GameBalance.EnemyKind.BOSS_ELITE):
+			if e.is_boss or e.has_active_telegraph():
+				need_overlay = true
 
 		# Shadow
 		if s_vis >= shadow_mm.instance_count:
 			_grow_multimesh(shadow_mm, shadow_mm.instance_count * 2)
-		var sr: float = e.radius * 0.85
-		shadow_mm.set_instance_transform_2d(s_vis, Transform2D(0.0, Vector2(sr, sr), 0.0, Vector2(ep.x, ep.y + e.radius * 0.38)))
-		shadow_mm.set_instance_color(s_vis, Color.WHITE)
+		var sr: float = er * 0.85
+		shadow_mm.set_instance_transform_2d(s_vis, Transform2D(Vector2(sr, 0.0), Vector2(0.0, sr), Vector2(ep.x, ep.y + er * 0.38)))
 		s_vis += 1
 
 		# Enemy body
-		var kind: int = clampi(e.kind, 0, _enemy_mms.size() - 1)
-		var e_mm: MultiMesh = _enemy_mms[kind].multimesh
+		var e_mm: MultiMesh = _enemy_mm_res[kind]
 		var idx: int = _enemy_vis_counts[kind]
 		if idx >= e_mm.instance_count:
 			_grow_multimesh(e_mm, e_mm.instance_count * 2)
-		var pulse: float = 1.0 + sin(e.anim_phase) * 0.035
-		var scl: float = e.radius * pulse
-		var rot: float = 0.0
-		match kind:
-			GameBalance.EnemyKind.BAT, GameBalance.EnemyKind.ELDER_BAT, GameBalance.EnemyKind.SKELETON, GameBalance.EnemyKind.WEREWOLF, GameBalance.EnemyKind.HELLHOUND, GameBalance.EnemyKind.BLOOD_ACOLYTE:
-				rot = e.facing_angle
-			GameBalance.EnemyKind.MUDMAN, GameBalance.EnemyKind.IRON_MUMMY:
-				rot = e.facing_angle * 0.15
-			GameBalance.EnemyKind.BRIAR_SENTINEL:
-				rot = e.anim_phase * 0.25
-			GameBalance.EnemyKind.BOSS_ELITE, GameBalance.EnemyKind.DREAD_SOVEREIGN, GameBalance.EnemyKind.REAPER:
-				rot = e.anim_phase * 0.16
-		var flash: float = 1.0 if e.hit_flash_timer > 0.0 else 0.0
-		var tint := Color(1.0, 1.0, 1.0, 0.84) if kind == GameBalance.EnemyKind.GHOUL else Color.WHITE
-		e_mm.set_instance_transform_2d(idx, Transform2D(rot, Vector2(scl, scl), 0.0, ep))
-		e_mm.set_instance_color(idx, tint)
-		e_mm.set_instance_custom_data(idx, Color(flash, 0.0, 0.0, 1.0))
+		var scl: float = er * (1.0 + sin(e.anim_phase) * 0.035)
+		var rmode: int = _enemy_rot_mode[kind]
+		if rmode == 0:
+			e_mm.set_instance_transform_2d(idx, Transform2D(Vector2(scl, 0.0), Vector2(0.0, scl), ep))
+		else:
+			var rot: float = e.facing_angle if rmode == 1 else (e.facing_angle * 0.15 if rmode == 2 else (e.anim_phase * 0.25 if rmode == 3 else e.anim_phase * 0.16))
+			var cr: float = cos(rot) * scl
+			var sr_v: float = sin(rot) * scl
+			e_mm.set_instance_transform_2d(idx, Transform2D(Vector2(cr, sr_v), Vector2(-sr_v, cr), ep))
+		e_mm.set_instance_custom_data(idx, _FLASH_ON if e.hit_flash_timer > 0.0 else _FLASH_OFF)
 		_enemy_vis_counts[kind] = idx + 1
 
 	shadow_mm.visible_instance_count = s_vis
-	for k in range(_enemy_mms.size()):
-		_enemy_mms[k].multimesh.visible_instance_count = _enemy_vis_counts[k]
+	for k in range(_enemy_mm_res.size()):
+		_enemy_mm_res[k].visible_instance_count = _enemy_vis_counts[k]
 
 	_overlay_node.visible = need_overlay
 	if need_overlay:
 		_overlay_node.queue_redraw()
 
 	# 3. Enemy Orbs (high-contrast dark-rimmed directional bolts above visual clutter)
-	var orb_mm: MultiMesh = _orbs_mm.multimesh
+	var orb_mm: MultiMesh = _orbs_mm_res
 	var o_vis: int = 0
 	for o_var in orbs:
 		var o: OrbScript = o_var as OrbScript
@@ -330,15 +374,16 @@ func update_batches(
 		var pulse_wave: float = 0.5 + 0.5 * sin(o.lifetime * 20.0)
 		var o_rad: float = o.radius * (1.12 + pulse_wave * 0.16)
 		var o_rot: float = o.velocity.angle()
-		var ocol := Color(1.0, 0.82 + 0.12 * pulse_wave, 0.18) if o.is_boss_orb else Color(1.0, 0.58 + 0.22 * pulse_wave, 0.12)
-		orb_mm.set_instance_transform_2d(o_vis, Transform2D(o_rot, Vector2(o_rad, o_rad), 0.0, op))
+		var ocol: Color = _ORB_BOSS_COL if o.is_boss_orb else _ORB_REG_COL
+		var co: float = cos(o_rot) * o_rad
+		var so: float = sin(o_rot) * o_rad
+		orb_mm.set_instance_transform_2d(o_vis, Transform2D(Vector2(co, so), Vector2(-so, co), op))
 		orb_mm.set_instance_color(o_vis, ocol)
-		orb_mm.set_instance_custom_data(o_vis, Color.BLACK)
 		o_vis += 1
 	orb_mm.visible_instance_count = o_vis
 
 	# 4. Burst Particles
-	var pt_mm: MultiMesh = _particles_mm.multimesh
+	var pt_mm: MultiMesh = _particles_mm_res
 	var p_vis: int = 0
 	for pt_var in particles:
 		var pt: BurstParticle = pt_var as BurstParticle
@@ -350,7 +395,7 @@ func update_batches(
 		var alpha: float = clampf(pt.life / maxf(0.001, pt.max_life), 0.0, 1.0)
 		var rad: float = pt.radius * alpha + 0.6
 		var c: Color = pt.color
-		pt_mm.set_instance_transform_2d(p_vis, Transform2D(0.0, Vector2(rad, rad), 0.0, pp))
+		pt_mm.set_instance_transform_2d(p_vis, Transform2D(Vector2(rad, 0.0), Vector2(0.0, rad), pp))
 		pt_mm.set_instance_color(p_vis, Color(c.r, c.g, c.b, alpha))
 		p_vis += 1
 	pt_mm.visible_instance_count = p_vis
@@ -358,21 +403,29 @@ func update_batches(
 
 func _grow_multimesh(mm: MultiMesh, new_cap: int) -> void:
 	var old_cap: int = mm.instance_count
+	var has_cols: bool = mm.use_colors
+	var has_custom: bool = mm.use_custom_data
 	var saved_xforms: Array[Transform2D] = []
 	var saved_cols: Array[Color] = []
 	var saved_customs: Array[Color] = []
 	saved_xforms.resize(old_cap)
-	saved_cols.resize(old_cap)
-	saved_customs.resize(old_cap)
+	if has_cols:
+		saved_cols.resize(old_cap)
+	if has_custom:
+		saved_customs.resize(old_cap)
 	for i in range(old_cap):
 		saved_xforms[i] = mm.get_instance_transform_2d(i)
-		saved_cols[i] = mm.get_instance_color(i)
-		saved_customs[i] = mm.get_instance_custom_data(i)
+		if has_cols:
+			saved_cols[i] = mm.get_instance_color(i)
+		if has_custom:
+			saved_customs[i] = mm.get_instance_custom_data(i)
 	mm.instance_count = new_cap
 	for i in range(old_cap):
 		mm.set_instance_transform_2d(i, saved_xforms[i])
-		mm.set_instance_color(i, saved_cols[i])
-		mm.set_instance_custom_data(i, saved_customs[i])
+		if has_cols:
+			mm.set_instance_color(i, saved_cols[i])
+		if has_custom:
+			mm.set_instance_custom_data(i, saved_customs[i])
 
 
 func _draw_telegraphs_and_boss_bars() -> void:

@@ -30,6 +30,7 @@ gdscript/warnings/unsafe_method_call=1
 window/size/viewport_width=1280
 window/size/viewport_height=720
 window/stretch/mode="canvas_items"
+window/dpi/allow_hidpi.web=false
 
 [rendering]
 

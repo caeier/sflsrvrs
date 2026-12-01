@@ -10,6 +10,7 @@ const CHORD_RATE: int = 16000
 const PAD_RATE: int = 11025
 const BELL_RATE: int = 12000
 const SFX_POOL_SIZE: int = 24
+const SFX_POOL_SIZE_WEB: int = 12
 const MUSIC_POOL_SIZE: int = 12
 
 const LUT_SIZE: int = 2048
@@ -152,6 +153,16 @@ func _ready() -> void:
 	_ensure_sine_lut()
 	_rng.randomize()
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	if OS.has_feature("web"):
+		# Godot WebAudio creates a SampleNode + AudioWorkletNode per play(); slightly widen rapid SFX intervals to curb GC churn.
+		_min_intervals["hit"] = 0.115
+		_min_intervals["kill"] = 0.095
+		_min_intervals["xp"] = 0.078
+		_min_intervals["shoot"] = 0.115
+		_min_intervals["blade_flick"] = 0.115
+		_min_intervals["slash_whoosh"] = 0.125
+		_min_intervals["nova"] = 0.145
+		_min_intervals["enemy_cast"] = 0.360
 	_setup_buses()
 	_build_sfx_pool()
 	_build_music_pool()
@@ -568,9 +579,10 @@ func _setup_buses() -> void:
 
 
 func _build_sfx_pool() -> void:
-	_player_priorities.resize(SFX_POOL_SIZE)
-	_player_start_sec.resize(SFX_POOL_SIZE)
-	for i in range(SFX_POOL_SIZE):
+	var pool_cap: int = SFX_POOL_SIZE_WEB if OS.has_feature("web") else SFX_POOL_SIZE
+	_player_priorities.resize(pool_cap)
+	_player_start_sec.resize(pool_cap)
+	for i in range(pool_cap):
 		var p := AudioStreamPlayer.new()
 		p.bus = _sfx_bus_name
 		p.max_polyphony = 1

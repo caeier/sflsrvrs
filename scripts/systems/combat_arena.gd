@@ -72,9 +72,15 @@ var _text_line_cache: Dictionary = {}
 
 var wave_director: WaveDirector = WaveDirector.new()
 var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+const MAX_FLOATING_TEXTS: int = 24
+const MAX_TEXT_LINE_CACHE: int = 512
+const TEXT_CACHE_EVICT_BATCH: int = 96
+const MAX_BURST_PARTICLES: int = 160
+
 var _shake_intensity: float = 0.0
 var _pending_level_ups: int = 0
 var _next_enemy_uid: int = 1
+var _sim_tick: int = 0
 var _dead_sweep_needed: bool = false
 
 
@@ -359,10 +365,15 @@ func _on_boss_slam(origin: Vector2, slam_radius: float, dmg: float) -> void:
 
 
 func _step_enemies(delta: float) -> void:
+	_sim_tick += 1
 	var count: int = enemies.size()
 	var ppos: Vector2 = player.position
 	var pradius: float = player.radius
 	var buf: PackedInt32Array = spatial_grid.sep_buf
+	var tick_parity: int = _sim_tick & 1
+	var tick_quad: int = _sim_tick & 3
+	var sep_mult_near: float = minf(1.85, 0.036 / maxf(delta, 0.008))
+	var sep_mult_far: float = minf(2.6, 0.048 / maxf(delta, 0.008))
 
 	for i in range(count):
 		var enemy: EnemyScript = enemies[i]
@@ -371,21 +382,31 @@ func _step_enemies(delta: float) -> void:
 		var sep := Vector2.ZERO
 
 		if not enemy.ignores_separation:
-			spatial_grid.query_separation(enemy.position, enemy.radius + 4.0)
-			var scount: int = spatial_grid.sep_count
-			for k in range(scount):
-				var j: int = buf[k]
-				if i == j:
-					continue
-				var other: EnemyScript = enemies[j]
-				if not other.alive or other.ignores_separation:
-					continue
-				var diff: Vector2 = enemy.position - other.position
-				var min_dist: float = enemy.radius + other.radius
-				var d_sq: float = diff.length_squared()
-				if d_sq > 0.001 and d_sq < min_dist * min_dist:
-					var d: float = sqrt(d_sq)
-					sep += (diff / d) * ((min_dist - d) * 3.6)
+			var dx: float = absf(enemy.position.x - ppos.x)
+			var dy: float = absf(enemy.position.y - ppos.y)
+			var near_cam: bool = (dx <= 740.0 and dy <= 440.0)
+			var run_sep: bool = ((i & 1) == tick_parity) if near_cam else ((i & 3) == tick_quad)
+			if run_sep:
+				spatial_grid.query_separation(enemy.position, enemy.radius + 4.0)
+				var scount: int = mini(spatial_grid.sep_count, 14)
+				var overlaps: int = 0
+				for k in range(scount):
+					var j: int = buf[k]
+					if i == j:
+						continue
+					var other: EnemyScript = enemies[j]
+					if not other.alive or other.ignores_separation:
+						continue
+					var diff: Vector2 = enemy.position - other.position
+					var min_dist: float = enemy.radius + other.radius
+					var d_sq: float = diff.length_squared()
+					if d_sq > 0.001 and d_sq < min_dist * min_dist:
+						var inv_d: float = 1.0 / sqrt(d_sq)
+						sep += diff * ((min_dist * inv_d - 1.0) * 3.6)
+						overlaps += 1
+						if overlaps >= 6:
+							break
+				sep *= (sep_mult_near if near_cam else sep_mult_far)
 
 		enemy.step_enemy(delta, ppos, sep)
 		if enemy.has_pending_events:
@@ -535,10 +556,11 @@ func _on_weapon_damage_requested(enemy_index: int, dmg: float, impulse: Vector2,
 	if not enemy.alive:
 		return
 	total_damage_dealt += dmg
-	var col := Color(1.0, 0.84, 0.28) if is_crit else Color(0.92, 0.96, 1.0)
-	_spawn_floating_text(enemy.position + Vector2(rng.randf_range(-8.0, 8.0), -enemy.radius), str(int(round(dmg))), col)
-
 	var killed: bool = enemy.apply_hit(dmg, impulse)
+	var show_ft: bool = is_crit or killed or _floating_texts.size() < 14 or ((enemy_index + _sim_tick) & 1) == 0
+	if show_ft:
+		var col := Color(1.0, 0.84, 0.28) if is_crit else Color(0.92, 0.96, 1.0)
+		_spawn_floating_text(enemy.position + Vector2(rng.randf_range(-8.0, 8.0), -enemy.radius), str(int(round(dmg))), col)
 	if killed:
 		var death_pos: Vector2 = enemy.position
 		var xp_val: int = enemy.xp_value
@@ -597,7 +619,7 @@ func continue_endless() -> void:
 
 func _spawn_floating_text(pos: Vector2, text: String, col: Color) -> void:
 	var ft: FloatingText
-	if _floating_texts.size() >= 72:
+	if _floating_texts.size() >= MAX_FLOATING_TEXTS:
 		ft = _floating_texts[0]
 		_floating_texts[0] = _floating_texts[_floating_texts.size() - 1]
 		_floating_texts.pop_back()
@@ -617,7 +639,7 @@ func _spawn_floating_text(pos: Vector2, text: String, col: Color) -> void:
 func _spawn_burst(pos: Vector2, col: Color, count: int) -> void:
 	for _i in range(count):
 		var pt: BatchRendererScript.BurstParticle
-		if _particles.size() >= 256:
+		if _particles.size() >= MAX_BURST_PARTICLES:
 			pt = _particles[0]
 			_particles[0] = _particles[_particles.size() - 1]
 			_particles.pop_back()
@@ -695,8 +717,11 @@ func _get_cached_text_line(font: Font, txt: String) -> TextLine:
 	var tl: TextLine = _text_line_cache.get(txt, null) as TextLine
 	if tl != null:
 		return tl
-	if _text_line_cache.size() >= 256:
-		_text_line_cache.clear()
+	if _text_line_cache.size() >= MAX_TEXT_LINE_CACHE:
+		var keys: Array = _text_line_cache.keys()
+		var evict_n: int = mini(TEXT_CACHE_EVICT_BATCH, keys.size())
+		for i in range(evict_n):
+			_text_line_cache.erase(keys[i])
 	tl = TextLine.new()
 	tl.add_string(txt, font, 13)
 	_text_line_cache[txt] = tl
@@ -715,17 +740,18 @@ func _draw_fx_overlay() -> void:
 				1.3,
 				8.0
 			)
-		_fx_overlay.draw_arc(target, 10.0, 0.0, TAU, 24, Color(0.50, 0.86, 1.0, 0.48), 1.5)
+		_fx_overlay.draw_arc(target, 10.0, 0.0, TAU, 18, Color(0.50, 0.86, 1.0, 0.48), 1.5)
 		_fx_overlay.draw_circle(target, 2.2, Color(0.86, 0.96, 1.0, 0.78))
 
 	var font: Font = ThemeDB.fallback_font
-	if font != null:
+	if font != null and not _floating_texts.is_empty():
 		var rid: RID = _fx_overlay.get_canvas_item()
-		var skip_shadow: bool = _floating_texts.size() > 36
+		var skip_shadow: bool = _floating_texts.size() > 14
+		var shadow_off := Vector2(1.0, 1.0)
 		for ft in _floating_texts:
 			var alpha: float = clampf(ft.life / ft.max_life, 0.0, 1.0)
 			var tl: TextLine = _get_cached_text_line(font, ft.text)
-			var draw_p: Vector2 = ft.pos - Vector2(tl.get_line_width() * 0.5, 0.0)
+			var draw_p := Vector2(ft.pos.x - tl.get_line_width() * 0.5, ft.pos.y)
 			if not skip_shadow:
-				tl.draw(rid, draw_p + Vector2(1.0, 1.0), Color(0.0, 0.0, 0.0, alpha * 0.7))
+				tl.draw(rid, draw_p + shadow_off, Color(0.0, 0.0, 0.0, alpha * 0.7))
 			tl.draw(rid, draw_p, Color(ft.color.r, ft.color.g, ft.color.b, alpha))
